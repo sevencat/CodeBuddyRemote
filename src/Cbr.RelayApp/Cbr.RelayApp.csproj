@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 中转服务器的 Win64 桌面壳体：一个监控窗口，窗口关掉中转就停。界面用 Sevencat.Avalonia.Win64Aio。 -->
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="12.2.0" />
+        <PackageReference Include="Sevencat.Avalonia.Win64Aio" Version="12.2.0" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Cbr.Relay\Cbr.Relay.csproj" />
+        <ProjectReference Include="..\Cbr.Shared\Cbr.Shared.csproj" />
+    </ItemGroup>
+</Project>

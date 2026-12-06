@@ -1,0 +1,202 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Cbr.RelayApp.MainWindow"
+        Title="Cbr 中转监控"
+        Width="1180" Height="820"
+        MinWidth="960" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        Background="#F5F6F8"
+        FontSize="13">
+    <Window.Styles>
+        <Style Selector="TextBlock.caption">
+            <Setter Property="Foreground" Value="#5B6472"/>
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="BorderBrush" Value="#E2E5EA"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="TextBlock.h2">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style Selector="TextBlock.h3">
+            <Setter Property="Foreground" Value="#6A7381"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style Selector="ListBox.rows">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="4,3"/>
+            <Setter Property="MinHeight" Value="0"/>
+        </Style>
+        <Style Selector="TextBlock.problem">
+            <Setter Property="Foreground" Value="#C0392B"/>
+        </Style>
+        <Style Selector="TextBlock.mono">
+            <Setter Property="FontFamily" Value="Consolas, Cascadia Mono, monospace"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="14">
+        <!-- 顶部：状态、访问密钥、地址 -->
+        <Border Grid.Row="0" Classes="card" Margin="0,0,0,10">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                    <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#B0B6C0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="SummaryText" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="端口" Classes="caption" VerticalAlignment="Center"/>
+                    <NumericUpDown x:Name="PortBox" Width="130" Minimum="0" Maximum="65535" Increment="1"
+                                   FormatString="0" Value="49000" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="InterfaceBox" Width="120" SelectedIndex="0" VerticalAlignment="Center">
+                        <ComboBoxItem Content="全部网络"/>
+                        <ComboBoxItem Content="仅本机"/>
+                    </ComboBox>
+                    <Button x:Name="ToggleButton" Content="启动中转" MinWidth="96" Click="OnToggleClick"/>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6" Margin="0,10,0,0">
+                    <TextBlock Text="访问密钥" Classes="caption" VerticalAlignment="Center"/>
+                    <SelectableTextBlock x:Name="AccessKeyText" Classes="mono" FontSize="14" VerticalAlignment="Center"/>
+                    <Button x:Name="CopyKeyButton" Content="复制" Padding="10,2" Click="OnCopyKeyClick"/>
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="14" Margin="0,8,0,0">
+                    <TextBlock Text="连接地址" Classes="caption" VerticalAlignment="Center"/>
+                    <ItemsControl x:Name="AddressList">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <SelectableTextBlock Text="{Binding}" Classes="mono" Margin="0,0,18,0" Foreground="#1F6FEB"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 设备 与 在线计算机 -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,*" Height="170" Margin="0,0,0,10">
+            <Border Grid.Column="0" Classes="card" Margin="0,0,5,0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Classes="h2" Text="设备"/>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,56,56,150,104" Margin="4,0,0,2">
+                        <TextBlock Grid.Column="0" Classes="h3" Text="名称"/>
+                        <TextBlock Grid.Column="1" Classes="h3" Text="类型"/>
+                        <TextBlock Grid.Column="2" Classes="h3" Text="状态"/>
+                        <TextBlock Grid.Column="3" Classes="h3" Text="流量（进/出）"/>
+                        <TextBlock Grid.Column="4" Classes="h3" Text="最后见到"/>
+                    </Grid>
+                    <ScrollViewer>
+                        <ListBox x:Name="DeviceList" Classes="rows">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnDefinitions="*,56,56,150,104">
+                                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" Foreground="#5B6472"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding State}"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding Traffic}"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding LastSeen}" Foreground="#5B6472"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="1" Classes="card" Margin="5,0,0,0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Classes="h2" Text="在线计算机 · 谁在用"/>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,2*" Margin="4,0,0,2">
+                        <TextBlock Grid.Column="0" Classes="h3" Text="计算机"/>
+                        <TextBlock Grid.Column="1" Classes="h3" Text="正在分享给"/>
+                    </Grid>
+                    <ScrollViewer>
+                        <ListBox x:Name="HostList" Classes="rows">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnDefinitions="*,2*">
+                                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Sharing}" TextTrimming="CharacterEllipsis" Foreground="#5B6472"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- 隧道明细 -->
+        <Border Grid.Row="2" Classes="card" Height="190" Margin="0,0,0,10">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Classes="h2" Text="隧道"/>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,124,72,72,160,160,64" Margin="4,0,0,2">
+                    <TextBlock Grid.Column="0" Classes="h3" Text="路径（设备 → 计算机）"/>
+                    <TextBlock Grid.Column="1" Classes="h3" Text="来源"/>
+                    <TextBlock Grid.Column="2" Classes="h3" Text="开始"/>
+                    <TextBlock Grid.Column="3" Classes="h3" Text="已持续"/>
+                    <TextBlock Grid.Column="4" Classes="h3" Text="设备 → 计算机"/>
+                    <TextBlock Grid.Column="5" Classes="h3" Text="计算机 → 设备"/>
+                    <TextBlock Grid.Column="6" Classes="h3" Text="状态"/>
+                </Grid>
+                <ScrollViewer>
+                    <ListBox x:Name="TunnelList" Classes="rows">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="*,124,72,72,160,160,64">
+                                    <TextBlock Grid.Column="0" Text="{Binding Route}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Address}" Foreground="#5B6472"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Since}" Foreground="#5B6472"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Duration}" Foreground="#5B6472"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding FromDevice}"/>
+                                    <TextBlock Grid.Column="5" Text="{Binding ToDevice}"/>
+                                    <TextBlock Grid.Column="6" Text="{Binding State}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- 事件 -->
+        <Border Grid.Row="3" Classes="card" Margin="0,0,0,10">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Classes="h2" Text="事件"/>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="72,72,*" Margin="4,0,0,2">
+                    <TextBlock Grid.Column="0" Classes="h3" Text="时间"/>
+                    <TextBlock Grid.Column="1" Classes="h3" Text="类型"/>
+                    <TextBlock Grid.Column="2" Classes="h3" Text="内容"/>
+                </Grid>
+                <ScrollViewer x:Name="EventScroller">
+                    <ListBox x:Name="EventList" Classes="rows">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="72,72,*">
+                                    <TextBlock Grid.Column="0" Text="{Binding Time}" Foreground="#5B6472"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Kind}" Foreground="#5B6472"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="NoWrap"
+                                               Classes.problem="{Binding IsProblem}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <TextBlock Grid.Row="4" x:Name="TotalsText" Classes="caption" TextTrimming="CharacterEllipsis"/>
+    </Grid>
+</Window>

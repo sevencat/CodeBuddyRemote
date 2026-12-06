@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 自建轻量中转：账号只有一把访问密钥，设备用 P-256 密钥登录；中转只搬运端到端加密后的字节，看不到内容。
+         Kestrel 用来收 HTTP 与 WebSocket，界面在 Cbr.RelayApp 里。 -->
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Cbr.Shared\Cbr.Shared.csproj" />
+    </ItemGroup>
+</Project>

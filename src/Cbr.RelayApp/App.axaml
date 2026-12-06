@@ -1,0 +1,9 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:fluent2="using:Avalonia.Themes.Fluent2"
+             x:Class="Cbr.RelayApp.App"
+             RequestedThemeVariant="Light">
+    <Application.Styles>
+        <fluent2:Fluent2Theme />
+    </Application.Styles>
+</Application>

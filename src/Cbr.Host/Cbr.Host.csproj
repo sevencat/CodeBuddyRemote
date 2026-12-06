@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 转发客户端：扫本机 CodeBuddy IDE 的命名管道，经中转把会话发布给 PC 端接收端。
+         一个进程可以发布多个 IDE 窗口；隧道里只搬运端到端密文，中转看不到内容。 -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RootNamespace>Cbr.Host</RootNamespace>
+        <AssemblyName>Cbr.Host</AssemblyName>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Cbr.Shared\Cbr.Shared.csproj" />
+        <ProjectReference Include="..\Cbr.Relay\Cbr.Relay.csproj" />
+    </ItemGroup>
+</Project>

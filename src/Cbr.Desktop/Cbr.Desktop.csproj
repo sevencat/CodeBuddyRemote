@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- PC 接收端：外层项目页签（主机→项目），内层会话页签，会话区是仿 CodeBuddy 的对话时间线。 -->
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+        <RootNamespace>Cbr.Desktop</RootNamespace>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="12.2.0" />
+        <PackageReference Include="Sevencat.Avalonia.Win64Aio" Version="12.2.0" />
+        <!-- 与 Octopus 同一版本系列；三个包必须同版。 -->
+        <PackageReference Include="TKCode.Arc" Version="1.3.3-preview.6" />
+        <PackageReference Include="TKCode.Arc.Dock" Version="1.3.3-preview.6" />
+        <PackageReference Include="TKCode.Arc.Icons.Lucide" Version="1.3.3-preview.6" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- 实测快照，给界面骨架填样例用；内容来自本机 IDE，已截断。 -->
+        <None Update="Samples\session-sample.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Cbr.Shared\Cbr.Shared.csproj" />
+        <!-- 连接层直接用中转的客户端（登录、设备列表、开隧道）与 DTO；中转本体不会被拷进输出目录。 -->
+        <ProjectReference Include="..\Cbr.Relay\Cbr.Relay.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- 只给 tmp/ 下的探针用（不进产品代码）：它能直接喂增量、截 store。 -->
+        <InternalsVisibleTo Include="DesktopProbe" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- 从别的工程（含 tmp/ 下的探针）引用本工程时，它的引用也一并带过去。 -->
+        <ProjectReference Update="..\Cbr.Shared\Cbr.Shared.csproj" PrivateAssets="none" />
+        <ProjectReference Update="..\Cbr.Relay\Cbr.Relay.csproj" PrivateAssets="none" />
+    </ItemGroup>
+</Project>

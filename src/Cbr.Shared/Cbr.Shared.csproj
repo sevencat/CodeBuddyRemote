@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 转发端、接收端、中转服务器三方共用的协议层：设备身份、安全通道、帧格式与 WebSocket 传输。
+         取自 Octopus.Remote（MIT），去掉账号体系、云服务、协作、终端流等与本项目无关的内容。 -->
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+</Project>
