@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "CodeBuddyRemote",
+  "project_id": "bf9192b8-1390-425f-a078-981bf0f770a8"
+}
