@@ -26,6 +26,25 @@ public sealed class HostLinkException(HostLinkFailure failure, string message, E
     public bool Retryable => Failure is HostLinkFailure.HostOffline or HostLinkFailure.Transient;
 }
 
+/// <summary>连上宿主的一条通道；换掉它就能在本进程里接一台假宿主（界面测试用）。</summary>
+internal interface IHostLinkFactory
+{
+    /// <summary>开一条到宿主的连接：握手、hello 协商都做完才返回。</summary>
+    Task<RemoteConnection> ConnectAsync(DesktopSettings settings, Uri relay, DeviceIdentity identity, CancellationToken cancellationToken);
+}
+
+/// <summary>默认实现：走中转去连真宿主。</summary>
+internal sealed class HostConnectionFactory : IHostLinkFactory
+{
+    public static HostConnectionFactory Default { get; } = new();
+
+    public async Task<RemoteConnection> ConnectAsync(DesktopSettings settings, Uri relay, DeviceIdentity identity, CancellationToken cancellationToken)
+    {
+        var (connection, _) = await HostConnection.ConnectAsync(settings, relay, identity, cancellationToken).ConfigureAwait(false);
+        return connection;
+    }
+}
+
 /// <summary>
 /// 一条到宿主的安全通道：登录中转 → 在设备列表里找到宿主 → 开隧道 → 安全通道握手 → hello 协商。
 /// </summary>

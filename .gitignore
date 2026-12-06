@@ -433,3 +433,4 @@ Octopus-1.0.3026
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+/tmp
