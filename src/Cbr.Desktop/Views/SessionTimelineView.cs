@@ -48,6 +48,9 @@ public sealed class SessionTimelineView : UserControl
     private bool _pending;
     private bool _scheduled;
 
+    /// <summary>滚到顶了：该往回要一页更早的消息。要不要真去要由上层决定（见 <c>WorkspaceStore.CanLoadOlder</c>）。</summary>
+    public event EventHandler? LoadOlderRequested;
+
     public SessionTimelineView()
     {
         // 让消息区居中到可读宽度，窗口再宽也不会一行拉得太长。
@@ -67,6 +70,9 @@ public sealed class SessionTimelineView : UserControl
         _scroll.ScrollChanged += (_, _) =>
         {
             _stickToBottom = _scroll.Offset.Y >= Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height - 48);
+
+            // 贴顶就往前翻：一页插进来之后 Extent 变高、Offset 不变，接着滚还能继续往上翻。
+            if (_scroll.Offset.Y <= 24) LoadOlderRequested?.Invoke(this, EventArgs.Empty);
         };
 
         Content = host;

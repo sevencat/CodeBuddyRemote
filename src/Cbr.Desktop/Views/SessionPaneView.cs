@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Cbr.Desktop.Models;
@@ -74,6 +76,9 @@ public sealed class SessionPaneView : UserControl
     /// <summary>要停下正在生成的回答：返回 null 表示已发出取消。</summary>
     public Func<SessionModel, Task<string?>>? CancelRequested { get; set; }
 
+    /// <summary>窗口滚到顶：要一页更早的消息。返回 null 表示已经要到（或不用要），否则是给人看的原因。</summary>
+    public Func<SessionModel, Task<string?>>? OlderRequested { get; set; }
+
     public SessionPaneView()
     {
         var buttons = new StackPanel
@@ -121,12 +126,42 @@ public sealed class SessionPaneView : UserControl
         Content = root;
 
         _input.KeyDown += OnInputKeyDown;
+        _input.PastingFromClipboard += OnPasting;
         _sendButton.Click += (_, _) => Submit();
-        _stopButton.Click += (_, _) => _ = StopAsync();
+        _stopButton.Click += (_, _) => Stop();
+        _timeline.LoadOlderRequested += (_, _) => LoadOlder();
+        _input.AttachedToVisualTree += (_, _) => _input.Focus();
+    }
+
+    /// <summary>滚到顶了：让外层去要一页更早的；失败就把原因写在输入框下面。</summary>
+    private async void LoadOlder()
+    {
+        if (_session is not { } session || OlderRequested is null) return;
+        var error = await OlderRequested(session);
+        if (error is not null && ReferenceEquals(_session, session)) ShowNotice(error);
     }
 
     /// <summary>输入框（探针按住它敲回车用）。</summary>
     internal TextBox Input => _input;
+
+    /// <summary>「发送」按钮。</summary>
+    internal Button SendButton => _sendButton;
+
+    /// <summary>「停止」按钮：只有宿主说会话在生成时才露出来。</summary>
+    internal Button StopButton => _stopButton;
+
+    /// <summary>出错时的那句话（发送失败、正在生成时又按发送都落在这里）。</summary>
+    internal TextBlock Notice => _notice;
+
+    /// <summary>标题条上的状态：生成中… / 项目名 · 几条。</summary>
+    internal TextBlock StatusLine => _status;
+
+    /// <summary>点一下「停止」。</summary>
+    public void Stop()
+    {
+        if (_session is not { } session || CancelRequested is null) return;
+        _ = StopAsync(session);
+    }
 
     /// <summary>点一下发送（Enter 和「发送」按钮走的都是这里）。正在生成时给一句提示，不往外发。</summary>
     public void Submit()
@@ -184,6 +219,45 @@ public sealed class SessionPaneView : UserControl
         Submit();
     }
 
+    /// <summary>
+    /// 粘贴时把换行收拾干净：从别的窗口复制来的多段文字，回车可能是 \r\n 也可能是 \r。
+    /// </summary>
+    /// <remarks>
+    /// 事件参数只带一个「已经开始粘贴」的信号，读出剪贴板原文、改好后自己替进去；
+    /// 读不到剪贴板（无头环境、没权限）就照原样让它黏。
+    /// </remarks>
+    private async void OnPasting(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not TextBox box) return;
+
+        string? text;
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(box)?.Clipboard;
+            text = clipboard is null ? null : await clipboard.TryGetTextAsync();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        if (text is null) return;
+
+        var normalized = NormalizeNewlines(text);
+        if (string.Equals(normalized, text, StringComparison.Ordinal)) return;
+
+        // 事件参数拿不到原文，只能把这个粘贴信号吃掉、自己按收拾好的文字插进去。
+        e.Handled = true;
+        var at = box.SelectionStart;
+        box.SelectedText = normalized;
+        box.SelectionStart = at + normalized.Length;
+        box.SelectionEnd = box.SelectionStart;
+    }
+
+    /// <summary>回车统一成 \n：\r\n 与 \r 都会一路带进宿主的提示词。</summary>
+    internal static string NormalizeNewlines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
     private async Task SendAsync()
     {
         if (_sending || _session is null) return;
@@ -216,10 +290,9 @@ public sealed class SessionPaneView : UserControl
         }
     }
 
-    private async Task StopAsync()
+    private async Task StopAsync(SessionModel session)
     {
-        if (_session is not { } session || CancelRequested is null) return;
-        var error = await CancelRequested(session);
+        var error = CancelRequested is null ? "界面没接上停止。" : await CancelRequested(session);
         if (error is null) HideNotice();
         else ShowNotice(error);
     }

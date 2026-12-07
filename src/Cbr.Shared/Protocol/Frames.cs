@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Cbr.Security;
 
 namespace Cbr.Protocol;
 
@@ -89,6 +90,48 @@ public readonly record struct FrameHeader(FrameType Type, FrameFlags Flags, uint
             return false;
         }
         header = new FrameHeader((FrameType)message[0], (FrameFlags)message[1], BinaryPrimitives.ReadUInt32LittleEndian(message[2..]));
+        return true;
+    }
+
+    /// <summary>
+    /// The relay's tunnel tag: four little-endian bytes in front of the packed frame, outside the encryption.
+    /// The relay neither reads nor writes the ciphertext inside; the tag only says which tunnel's bytes these are,
+    /// so a host with several tunnels on one connection can hand each frame to the right reader.
+    /// </summary>
+    /// <remarks>
+    /// 放在开头而不是末尾：末尾只能靠长度去猜“是不是带了号”，而密文记录本身是 6 字节起的任意字节，
+    /// 常有看起来像标签的帧尾，猜错就把真实记录切坏（握手、心跳都会莫名失效）。开头则每帧必然能按固定长度切开。
+    /// </remarks>
+    public const int TunnelTagLength = 4;
+
+    /// <summary>Prepends the tunnel tag to an already packed frame.</summary>
+    public static byte[] WithTunnelTag(ReadOnlySpan<byte> message, uint tunnel)
+    {
+        var tagged = new byte[TunnelTagLength + message.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(tagged, tunnel);
+        message.CopyTo(tagged.AsSpan(TunnelTagLength));
+        return tagged;
+    }
+
+    /// <summary>
+    /// Splits a message that came over a host's registration connection into its tunnel and the frame behind the tag;
+    /// false when the message is too short to carry one, or longer than any frame plus its tag.
+    /// </summary>
+    /// <remarks>
+    /// 登记连接上的每条二进制消息都是“4 字节隧道号 + 宿主打包好的一帧”，双方按这个约定收发，所以这里不做猜测。
+    /// 不要拿它去试探别的连接上的字节：那里的记录没有标签，硬切会把密文切坏。
+    /// </remarks>
+    public static bool TryReadTunnelTag(ReadOnlySpan<byte> message, out uint tunnel, out byte[] frame)
+    {
+        tunnel = 0;
+        var length = message.Length - TunnelTagLength;
+        if (length < FrameHeader.Length || length > SecureChannel.MaxMessageLength)
+        {
+            frame = [];
+            return false;
+        }
+        tunnel = BinaryPrimitives.ReadUInt32LittleEndian(message);
+        frame = message[TunnelTagLength..].ToArray();
         return true;
     }
 }

@@ -18,6 +18,9 @@ internal sealed class MessageBodyView : Control
 {
     private readonly MessageBody.Block[] _blocks;
 
+    /// <summary>折行之前的原文（探针与界面测试校对画出来的那段字用）。</summary>
+    public string Text { get; }
+
     /// <summary>每块折出来的行：<c>[块][行]</c>。</summary>
     private string[][] _rows = [];
 
@@ -25,6 +28,7 @@ internal sealed class MessageBodyView : Control
 
     public MessageBodyView(string text)
     {
+        Text = text;
         _blocks = MessageBody.Parse(text);
         SizeChanged += (_, _) => Refresh(Bounds.Width);
     }

@@ -30,6 +30,8 @@
     <ItemGroup>
         <!-- 只给 tmp/ 下的探针用（不进产品代码）：它能直接喂增量、截 store。 -->
         <InternalsVisibleTo Include="DesktopProbe" />
+        <!-- 界面测试要注入假宿主、直接读 store 与窗口内部状态。 -->
+        <InternalsVisibleTo Include="Cbr.Desktop.Tests" />
     </ItemGroup>
     <ItemGroup>
         <!-- 从别的工程（含 tmp/ 下的探针）引用本工程时，它的引用也一并带过去。 -->

@@ -23,12 +23,18 @@ public sealed class HostHub : IAsyncDisposable
     internal const string AppVersion = "1.0";
     private const int ConversationListLimit = 50;
 
+    /// <summary>往中转登记连接上写帧时要等多久（几台设备同时收同一会话时才会真等）。</summary>
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
+
     private readonly HostSettings _settings;
     private readonly string _settingsPath;
+    /// <summary>要登记的中转；空就是不连中转（同进程测试）。</summary>
+    private readonly Uri? _relay;
     private readonly DeviceIdentity _identity;
     private readonly DeviceDescription _description;
     private readonly List<PublishedProject> _projects = [];
-    private readonly List<TunnelDevice> _devices = [];
+    /// <summary>这条登记连接上挂着的隧道，按隧道 id 索引：二进制帧就是按它分给各条隧道的。</summary>
+    private readonly Dictionary<string, TunnelDevice> _devices = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
@@ -36,8 +42,13 @@ public sealed class HostHub : IAsyncDisposable
     private ClientWebSocket? _hostSocket;
     private int _discoveryRunning;
 
-    public HostHub(HostSettings settings, string settingsPath)
+    /// <param name="relay">
+    /// 要登记的中转地址；显式传 null 表示不连中转（同进程测试直接用 <see cref="Track"/> 挂隧道）。
+    /// 不传就是设置里那个。
+    /// </param>
+    public HostHub(HostSettings settings, string settingsPath, Uri? relay)
     {
+        _relay = relay;
         _settings = settings;
         _settingsPath = settingsPath;
 
@@ -62,6 +73,23 @@ public sealed class HostHub : IAsyncDisposable
 
     internal DeviceDescription Description => _description;
 
+    /// <summary>定时扫描本机 IDE。同进程测试里挂的是假 IDE，扫到的都是真窗口，关掉免得反复“窗口没了”。</summary>
+    internal bool AutoDiscover { get; set; } = true;
+
+    /// <summary>
+    /// 挂上一个 IDE 窗口，不经过扫描（同进程测试里用假 IDE）。
+    /// 之后 <see cref="FindProject"/>、<see cref="ProjectInfos"/> 都能看到它，隧道里的方法回调也走它。
+    /// </summary>
+    /// <returns>发布出去的项目。</returns>
+    internal PublishedProject AddInstance(IdeInstance instance)
+    {
+        var key = KeyOf(instance);
+        var existing = FindByKey(key);
+        if (existing is not null) return existing;
+        Attach(instance, key);
+        return FindByKey(key) ?? throw new InvalidOperationException("项目没有发布出去。");
+    }
+
     /// <summary>读循环里扫到项目，隧道里的方法回调要用。</summary>
     internal PublishedProject? FindProject(string projectId)
     {
@@ -82,6 +110,7 @@ public sealed class HostHub : IAsyncDisposable
         Discover();
         _ = Task.Run(() => DiscoverLoopAsync(linked.Token), linked.Token);
 
+        if (_relay is null) return;
         await RelayLoopAsync(linked.Token).ConfigureAwait(false);
     }
 
@@ -89,7 +118,7 @@ public sealed class HostHub : IAsyncDisposable
 
     private async Task DiscoverLoopAsync(CancellationToken cancellationToken)
     {
-        if (!_settings.AutoDiscover) return;
+        if (!_settings.AutoDiscover || !AutoDiscover) return;
         try
         {
             while (true)
@@ -203,7 +232,8 @@ public sealed class HostHub : IAsyncDisposable
     }
 
     /// <summary>IDE 推来的增量：原样转给订阅了这条会话的设备。</summary>
-    private void OnIdeEvent(PublishedProject project, string method, JsonObject parameters)
+    /// <summary>IDE 推来一条事件：原样包成接收端看得懂的形状发给订阅了它的每条隧道。</summary>
+    internal void OnIdeEvent(PublishedProject project, string method, JsonObject parameters)
     {
         var conversationId = Text(parameters["conversationId"]);
         if (string.IsNullOrEmpty(conversationId)) return;
@@ -278,7 +308,7 @@ public sealed class HostHub : IAsyncDisposable
 
     private async Task RelayLoopAsync(CancellationToken cancellationToken)
     {
-        var relay = new Uri(_settings.Relay);
+        var relay = _relay!;
         string? accessKey = _settings.AccessKey;
 
         while (!cancellationToken.IsCancellationRequested)
@@ -359,9 +389,12 @@ public sealed class HostHub : IAsyncDisposable
     }
 
     /// <summary>
-    /// 在登记连接上收消息：文本是控制消息，二进制是隧道里设备发来的帧。
-    /// 帧本身没有编号，同一时刻只可能有一条隧道，所以直接交给它。
+    /// 在登记连接上收消息：文本是控制消息，二进制是某条隧道里设备发来的帧。
     /// </summary>
+    /// <remarks>
+    /// 一条登记连接上可以同时挂着几台设备的隧道：中转在每条帧末尾追加一个隧道号（见 <see cref="FrameHeader.TunnelTagLength"/>），
+    /// 这里按号把帧分给各自的读循环。几台设备同时看同一个会话，谁也不抢谁的帧。
+    /// </remarks>
     private async Task ServeHostSocketAsync(ClientWebSocket socket, string nonce, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -391,43 +424,80 @@ public sealed class HostHub : IAsyncDisposable
                             continue;
                         }
                         Log.Info($"{from} 要连上来（隧道 {Short(tunnel)}）");
-                        var device = new TunnelDevice(this, tunnel, from);
-                        lock (_gate) _devices.Add(device);
+                        var channel = control["channel"] is JsonValue channelValue && channelValue.TryGetValue<uint>(out var number) ? number : 0u;
+                        var device = new TunnelDevice(this, tunnel, from, channel);
+                        lock (_gate)
+                        {
+                            // 同一台设备重连时隧道号不会撞；撞上了就让旧的让位，别悄悄投错。
+                            if (_devices.Remove(tunnel, out var replaced)) replaced.Stop();
+                            _devices[tunnel] = device;
+                        }
                         _ = device.ServeAsync(cancellationToken);
                         break;
 
                     case "features":
                         Log.Info("中转更新了功能表");
                         break;
+
+                    default:
+                        // 其他控制消息（比如中转出来的心跳回应）不是隧道的：这里只登记，不收发。
+                        break;
                 }
             }
             else
             {
-                TunnelDevice? device;
-                lock (_gate) device = _devices.LastOrDefault(candidate => !candidate.Finished);
-                device?.Post(bytes);
+                // 号只给中转路由用：切掉再交给隧道，读循环看到的仍是设备发出的原样记录。
+                if (FrameHeader.TryReadTunnelTag(bytes, out var channel, out var payload) && FindDevice(channel) is { } target)
+                {
+                    target.Deliver(payload);
+                }
             }
         }
 
         List<TunnelDevice> devices;
-        lock (_gate) devices = [.. _devices];
+        lock (_gate) devices = [.. _devices.Values];
         foreach (var device in devices) device.Stop();
+    }
+
+    /// <summary>按隧道号找隧道。</summary>
+    private TunnelDevice? FindDevice(uint channel)
+    {
+        lock (_gate) return _devices.GetValueOrDefault(TunnelDevice.KeyOf(channel));
+    }
+
+    /// <summary>同进程测试用：直接在宿主这里登记/摘掉一条隧道（不经过中转的 <c>connect</c>）。</summary>
+    internal void Track(TunnelDevice device)
+    {
+        lock (_gate) _devices[device.Tunnel] = device;
     }
 
     internal void Forget(TunnelDevice device)
     {
-        lock (_gate) _devices.Remove(device);
+        lock (_gate)
+        {
+            if (_devices.TryGetValue(device.Tunnel, out var current) && ReferenceEquals(current, device)) _devices.Remove(device.Tunnel);
+        }
     }
 
-    /// <summary>隧道的二进制帧写回中转登记连接。中转按顺序原样送给设备。</summary>
-    internal async Task SendToRelayAsync(byte[] frame, CancellationToken cancellationToken)
+    /// <summary>
+    /// 隧道的二进制帧写回中转登记连接。中转按顺序原样送给设备。
+    /// 写入期间不阻塞发起的线程（可能是某条隧道的读循环）：连接已经被别的隧道占着时就排队等。
+    /// </summary>
+    internal ValueTask SendToRelayAsync(byte[] frame, CancellationToken cancellationToken) =>
+        // 已经有同一任务里的等待者排在那里时，异步唤醒会把调用线程带出来，几条隧道互相等也死不了。
+        EnqueueSendAsync(frame, cancellationToken);
+
+    private async ValueTask EnqueueSendAsync(byte[] frame, CancellationToken cancellationToken)
     {
-        var socket = _hostSocket ?? throw new IOException("还没有登记到中转。");        await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var socket = _hostSocket ?? throw new IOException("还没有登记到中转。");
+        await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await socket.SendAsync(frame, WebSocketMessageType.Binary, true, cancellationToken).ConfigureAwait(false);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(SendTimeout);
+            await socket.SendAsync(frame, WebSocketMessageType.Binary, true, limit.Token).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is WebSocketException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception e) when (e is WebSocketException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
             throw new IOException("中转连接已断开。", e);
         }
@@ -437,12 +507,94 @@ public sealed class HostHub : IAsyncDisposable
         }
     }
 
-    /// <summary>把一条事件发给每条隧道（可再按项目/会话过滤）。</summary>
+    /// <summary>把一条事件发给每条隧道（可再按项目/会话过滤；只看这个会话的隧道才收）。</summary>
     private void PublishEvent<T>(string method, T payload, JsonTypeInfo<T> type, string? projectId = null, string? conversationId = null) where T : class
     {
         List<TunnelDevice> devices;
-        lock (_gate) devices = [.. _devices];
+        lock (_gate) devices = [.. _devices.Values];
         foreach (var device in devices) device.Notify(method, payload, type, projectId, conversationId);
+    }
+
+    // ------------------------------------------------------------------ 订阅登记
+
+    /// <summary>
+    /// 订阅登记：会话 → 正在看它的设备。一台设备掉线只摘掉它自己，别的设备照收。
+    /// </summary>
+    private readonly Dictionary<(string ProjectId, string ConversationId), List<TunnelDevice>> _watchers = [];
+    private readonly object _watchGate = new();
+
+    /// <summary>
+    /// 按“看的人多”挑要真正订阅的是哪几个：登记的都收增量，IDE 那条连接最多只订
+    /// <see cref="IdeConnection.MaxSubscriptions"/> 个。人数相同时先来的先订，剩下的排队。
+    /// </summary>
+    private void TrimToLimit(string projectId)
+    {
+        List<TunnelDevice> paused = [];
+        lock (_watchGate)
+        {
+            var ranked = _watchers
+                .Where(pair => pair.Key.ProjectId == projectId && Active(pair.Value) > 0)
+                .OrderByDescending(pair => Active(pair.Value))
+                .ToList();
+            var chosen = ranked.Take(IdeConnection.MaxSubscriptions).Select(pair => pair.Key).ToHashSet();
+
+            if (FindProject(projectId) is { } project) project.Connection.Want([.. chosen.Select(key => key.ConversationId)]);
+
+            // 还在登记、但这次没订上的：告诉它们一声，界面会重新 attach，免得停在旧内容上。
+            paused.AddRange(ranked.Where(pair => !chosen.Contains(pair.Key)).SelectMany(pair => pair.Value).Where(device => !device.Finished));
+        }
+        foreach (var device in paused.Distinct()) device.Paused(projectId);
+    }
+
+    /// <summary>这台设备要开始看这个会话（<c>conversation/attach</c> 之后）。</summary>
+    internal void Watch(TunnelDevice device, string projectId, string conversationId)
+    {
+        lock (_watchGate)
+        {
+            if (!_watchers.TryGetValue((projectId, conversationId), out var devices)) _watchers[(projectId, conversationId)] = devices = [];
+            devices.RemoveAll(item => ReferenceEquals(item, device));
+            devices.Add(device);
+        }
+        TrimToLimit(projectId);
+    }
+
+    /// <summary>这台设备不再看这个会话。</summary>
+    internal void Unwatch(TunnelDevice device, string projectId, string conversationId)
+    {
+        lock (_watchGate)
+        {
+            if (!_watchers.TryGetValue((projectId, conversationId), out var devices)) return;
+            devices.RemoveAll(item => ReferenceEquals(item, device));
+            if (Active(devices) == 0) _watchers.Remove((projectId, conversationId));
+        }
+        TrimToLimit(projectId);
+    }
+
+    /// <summary>一台设备掉线：只摘掉它自己的那一份，别人不受影响；腾出来的名额补给别人。</summary>
+    internal void ForgetWatchers(TunnelDevice device)
+    {
+        List<string> touched;
+        lock (_watchGate)
+        {
+            touched = [.. _watchers
+                .Where(pair => pair.Value.RemoveAll(item => ReferenceEquals(item, device) || item.Finished) > 0)
+                .Select(pair => pair.Key.ProjectId)
+                .Distinct(StringComparer.Ordinal)];
+            foreach (var key in _watchers.Where(pair => Active(pair.Value) == 0).Select(pair => pair.Key).ToList()) _watchers.Remove(key);
+        }
+        foreach (var projectId in touched) TrimToLimit(projectId);
+    }
+
+    /// <summary>还没走的设备数。</summary>
+    private static int Active(List<TunnelDevice> devices) => devices.Count(item => !item.Finished);
+
+    /// <summary>这台设备是不是在看这个会话（推事件前的过滤）。</summary>
+    internal bool IsWatching(TunnelDevice device, string projectId, string conversationId)
+    {
+        lock (_watchGate)
+        {
+            return _watchers.TryGetValue((projectId, conversationId), out var devices) && devices.Contains(device);
+        }
     }
 
     private static async Task<(byte[] Bytes, WebSocketMessageType Type)?> ReceiveAsync(WebSocket socket, CancellationToken cancellationToken)

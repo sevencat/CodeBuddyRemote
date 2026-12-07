@@ -56,6 +56,9 @@ public sealed class SessionTabsView : UserControl
     /// <summary>用户要停下某个会话正在生成的回答。</summary>
     public Func<SessionModel, Task<string?>>? CancelRequested { get; set; }
 
+    /// <summary>某个会话的窗口滚到顶：要一页更早的消息。</summary>
+    public Func<SessionModel, Task<string?>>? OlderRequested { get; set; }
+
     public void Show(ProjectModel project)
     {
         if (ReferenceEquals(_project, project)) return;
@@ -81,6 +84,8 @@ public sealed class SessionTabsView : UserControl
             SendRequested is { } send ? send(session, prompt) : Task.FromResult<string?>("界面没接上发送。");
         view.CancelRequested = session =>
             CancelRequested is { } cancel ? cancel(session) : Task.FromResult<string?>("界面没接上停止。");
+        view.OlderRequested = session =>
+            OlderRequested is { } older ? older(session) : Task.FromResult<string?>(null);
         view.Show(session);
 
         var pane = new DockPane(session.ConversationId, session.Title, view) { CanFloat = false };

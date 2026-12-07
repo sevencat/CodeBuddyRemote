@@ -46,6 +46,20 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// <summary>A data frame arrived. Called on the receiving thread, in order: copy and return.</summary>
     public Action<FrameHeader, ReadOnlyMemory<byte>>? DataReceived { get; set; }
 
+    /// <summary>
+    /// When set, senders waiting for the send gate are resumed on the thread pool instead of being run inline
+    /// by the send that releases them.
+    /// </summary>
+    /// <remarks>
+    /// A host multiplexes several secure channels over one connection: a reader thread that is waiting to send must
+    /// not be made to deliver another tunnel's frame inline, or two tunnels can wait on each other forever.
+    /// </remarks>
+    public bool WakeSendersAsynchronously
+    {
+        get => _sendGate.WakeAsynchronously;
+        set => _sendGate.WakeAsynchronously = value;
+    }
+
     /// <summary>Completes when the connection has ended, for whatever reason.</summary>
     public Task Completion => _completion.Task;
 
@@ -445,10 +459,14 @@ public sealed class RemoteConnection : IAsyncDisposable
         private readonly Queue<Waiter> _normal = new();
         private bool _busy;
 
+        /// <summary>Resume waiters on the thread pool rather than inline in <see cref="Release"/> (see <see cref="RemoteConnection.WakeSendersAsynchronously"/>).</summary>
+        public bool WakeAsynchronously { get; set; }
+
         private sealed class Waiter : TaskCompletionSource
         {
             public CancellationTokenRegistration Registration;
-            public Waiter() : base(TaskCreationOptions.RunContinuationsAsynchronously) { }
+            public Waiter(bool runAsynchronously)
+                : base(runAsynchronously ? TaskCreationOptions.RunContinuationsAsynchronously : TaskCreationOptions.None) { }
         }
 
         public ValueTask WaitAsync(bool highPriority, CancellationToken cancellationToken)
@@ -461,7 +479,7 @@ public sealed class RemoteConnection : IAsyncDisposable
                     _busy = true;
                     return ValueTask.CompletedTask;
                 }
-                var waiter = new Waiter();
+                var waiter = new Waiter(WakeAsynchronously);
                 (highPriority ? _high : _normal).Enqueue(waiter);
                 if (cancellationToken.CanBeCanceled)
                 {

@@ -292,7 +292,7 @@ public sealed class RelayServer : IAsyncDisposable
             return;
         }
 
-        var session = new HostSession(socket, Convert.ToBase64String(nonce));
+        var session = new HostSession(socket, Convert.ToBase64String(nonce), device.Id);
         session.Features = Features(register, features);
         _state.HostOnline(device, session);
         try
@@ -301,15 +301,22 @@ public sealed class RelayServer : IAsyncDisposable
             while (true)
             {
                 if (await RelaySocket.ReceiveAsync(socket, RelaySocket.MaxMessageBytes, token).ConfigureAwait(false) is not { } said) break;
-                // 这条连接同时是某条隧道的宿主端：从这一刻起每一帧都原样交给隧道，中转不去解析。
-                if (session.Attached is { } tunnelEnd)
+                // 这条连接同时是若干条隧道的宿主端：每一帧按末尾的隧道标签分给各自的隧道，密文中转不碰。
+                if (said.Type == WebSocketMessageType.Binary)
                 {
-                    // 帧是给“对面”的：从宿主读到的要排进设备端的队列，反之亦然。
-                    if (said.Type == WebSocketMessageType.Binary) _state.CountToDevice(tunnelEnd.Tunnel, said.Bytes.Length);
-                    if (tunnelEnd.Peer is not { } peer || !peer.TryEnqueue(said.Bytes) || tunnelEnd.Broken) break;
+                    if (!HostSession.Tagged)
+                    {
+                        // 没开标签：字节原样给对应的那条隧道（测试里直连中转的宿主端就是这种）。
+                        if (session.Attached.Count != 1) continue;
+                        var only = session.Attached.First();
+                        if (!only.TryEnqueue(said.Bytes)) break;
+                        _state.CountToDevice(only.Tunnel, said.Bytes.Length);
+                        continue;
+                    }
+                    if (!session.ForwardFromHost(said.Bytes, out var source) || source is null) continue;
+                    _state.CountToDevice(source.Tunnel, said.Bytes.Length);
                     continue;
                 }
-                if (said.Type != WebSocketMessageType.Text) continue;
                 JsonNode? message;
                 try { message = JsonNode.Parse(said.Bytes); }
                 catch (JsonException) { continue; }
@@ -331,8 +338,8 @@ public sealed class RelayServer : IAsyncDisposable
         }
         finally
         {
-            // 隧道还在的话，主机这条连接断了就是隧道断了。
-            session.Attached?.MarkBroken();
+            // 隧道还在的话，主机这条连接断了就是它身上所有隧道都断了。
+            foreach (var endpoint in session.Attached) endpoint.MarkBroken();
             _state.HostOffline(device, session);
             try
             {
@@ -378,16 +385,19 @@ public sealed class RelayServer : IAsyncDisposable
         var tunnel = _state.OpenTunnel(hostId, device, address, deviceNonce, out var reason);
         if (tunnel is null)
             throw new RelayHttpError(404, reason ?? "host_offline", "那台计算机不在线。");
+        var session = tunnel.Host.Host ?? throw new RelayHttpError(404, "host_offline", "那台计算机已经下线了。");
         var offer = new JsonObject
         {
             ["type"] = "connect",
             ["tunnel"] = tunnel.Id,
             ["hostNonce"] = tunnel.HostNonce,
             ["from"] = device.Name,
+            // 这条隧道在宿主登记连接上的号：之后宿主发来的帧都带它，中转据此分给这条隧道。
+            ["channel"] = session.ChannelOf(tunnel.Id),
         };
         try
         {
-            await tunnel.Host.Host!.SendAsync(offer, _stop?.Token ?? CancellationToken.None).ConfigureAwait(false);
+            await session.SendAsync(offer, _stop?.Token ?? CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception e) when (e is WebSocketException or ObjectDisposedException or InvalidOperationException or IOException or OperationCanceledException)
         {
@@ -421,9 +431,7 @@ public sealed class RelayServer : IAsyncDisposable
             throw new RelayHttpError(401, "invalid_signature", "隧道签名不正确。");
         }
 
-        // 一条宿主的登记连接同时只能当一条隧道的宿主端。
-        if (host.Attached is not null)
-            throw new RelayHttpError(409, "busy", "这台计算机上已经有一条隧道了。");
+        // 一条宿主的登记连接可以同时当几条隧道的宿主端：多台设备同时看同一台计算机，谁也不顶掉谁。
 
         using var socket = await AcceptWebSocketAsync(context).ConfigureAwait(false);
         var token = _stop?.Token ?? CancellationToken.None;
@@ -431,16 +439,12 @@ public sealed class RelayServer : IAsyncDisposable
 
         var deviceEnd = new TunnelEndpoint(tunnel, isHost: false);
         var hostEnd = new TunnelEndpoint(tunnel, isHost: true);
+        var channel = host.ChannelOf(tunnel.Id);
         deviceEnd.Peer = hostEnd;
         hostEnd.Peer = deviceEnd;
         tunnel.DeviceEnd = deviceEnd;
         tunnel.HostEnd = hostEnd;
-        if (!host.TryAttach(hostEnd))
-        {
-            tunnel.DeviceEnd = null;
-            tunnel.HostEnd = null;
-            throw new RelayHttpError(409, "busy", "这台计算机上已经有一条隧道了。");
-        }
+        host.Attach(hostEnd, channel);
 
         deviceEnd.Start(_state);
         hostEnd.Start(_state);

@@ -92,6 +92,10 @@ public sealed class SecureChannel : IAsyncDisposable
             hello[1] = Version;
             hello[2] = (byte)((options.RequestPairing ? FlagPairing : 0) | (password is not null ? FlagPassword : 0));
             Hash(LabelCommit, ephemeral, nonce, identity).CopyTo(hello, 3);
+            // Let the host get to its first read before M1 goes out: on an in-process pipe the reply lands in the queue
+            // at once, and a handshake that starts on this thread would only come back here after the key exchange
+            // (pure CPU) is done — the two ends would wait for each other.
+            await Task.Yield();
             await transport.SendAsync(hello, cancellationToken).ConfigureAwait(false);
 
             // M2: the host's ephemeral key, nonce, identity and its signature over all of it and M1.
@@ -189,6 +193,32 @@ public sealed class SecureChannel : IAsyncDisposable
     public static Task<SecureChannel> AcceptAsync(IMessageTransport transport, DeviceIdentity self, DeviceDescription description,
         IAcceptPolicy policy, CancellationToken cancellationToken = default) =>
         AcceptAsync(transport, self, description, policy, HandshakeEntropy.System, cancellationToken);
+
+    /// <summary>
+    /// Takes the handshake over two halves separately: this side's replies go to <paramref name="send"/>, the peer's
+    /// messages come from <paramref name="receive"/>. A host is the one endpoint whose two halves are different pipes
+    /// (every device's uplink, and the one connection to the relay); elsewhere they are the same transport.
+    /// Neither half is closed here: they belong to the caller, which keeps them across devices and reconnects.
+    /// </summary>
+    public static Task<SecureChannel> AcceptAsync(IMessageTransport receive, IMessageTransport send, DeviceIdentity self,
+        DeviceDescription description, IAcceptPolicy policy, CancellationToken cancellationToken = default) =>
+        AcceptAsync(new Halves(receive, send), self, description, policy, HandshakeEntropy.System, cancellationToken);
+
+    /// <summary>Reads from one half and writes to the other.</summary>
+    /// <remarks>
+    /// Closing is left to whoever owns the halves: a host's halves outlive one handshake (the upling of every device,
+    /// the one connection to the relay), so a refused device must not take the host's write side down with it.
+    /// </remarks>
+    private sealed class Halves(IMessageTransport receive, IMessageTransport send) : IMessageTransport
+    {
+        public ValueTask SendAsync(ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default) =>
+            send.SendAsync(message, cancellationToken);
+
+        public ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default) =>
+            receive.ReceiveAsync(maxLength, cancellationToken);
+
+        public ValueTask DisposeAsync() => default;
+    }
 
     internal static async Task<SecureChannel> AcceptAsync(IMessageTransport transport, DeviceIdentity self, DeviceDescription description,
         IAcceptPolicy policy, HandshakeEntropy entropy, CancellationToken cancellationToken)
@@ -489,7 +519,7 @@ public sealed class SecureChannel : IAsyncDisposable
     {
         byte[]? message;
         try { message = await transport.ReceiveAsync(MaxHandshakeLength, cancellationToken).ConfigureAwait(false); }
-        catch (IOException e) { throw new HandshakeException(HandshakeFailure.Protocol, e.Message); }
+        catch (Exception e) { throw new HandshakeException(HandshakeFailure.Protocol, e.Message); }
         return message ?? throw new HandshakeException(HandshakeFailure.Closed, "The connection ended during the handshake.");
     }
 

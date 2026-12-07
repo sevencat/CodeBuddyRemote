@@ -21,6 +21,7 @@ public sealed class InMemoryTransport : IMessageTransport
 {
     private readonly ChannelReader<byte[]> _incoming;
     private readonly ChannelWriter<byte[]> _outgoing;
+    private readonly object _sending = new();
 
     private InMemoryTransport(ChannelReader<byte[]> incoming, ChannelWriter<byte[]> outgoing)
     {
@@ -33,6 +34,7 @@ public sealed class InMemoryTransport : IMessageTransport
     {
         var aToB = Channel.CreateUnbounded<byte[]>();
         var bToA = Channel.CreateUnbounded<byte[]>();
+        // A 读 bToA（B 写的）、写 aToB；B 读 aToB、写 bToA。
         return (new InMemoryTransport(bToA.Reader, aToB.Writer), new InMemoryTransport(aToB.Reader, bToA.Writer));
     }
 
@@ -47,7 +49,12 @@ public sealed class InMemoryTransport : IMessageTransport
             if (change(bytes) is not { } changed) return ValueTask.CompletedTask; // dropped
             bytes = changed;
         }
-        if (!_outgoing.TryWrite(bytes)) throw new IOException("The transport is closed.");
+        // 一条通道的写端不保证并发写进来的顺序：几路同时发，记录就会串。调用方偶尔会并发（发送闸不忙时直接放行），
+        // 所以在这里排队，保证“先发的先进队列”。
+        lock (_sending)
+        {
+            if (!_outgoing.TryWrite(bytes)) throw new IOException("The transport is closed.");
+        }
         return ValueTask.CompletedTask;
     }
 

@@ -70,9 +70,14 @@ public sealed class MainWindow : Window
     {
     }
 
-    public MainWindow(DesktopSettings settings)
+    public MainWindow(DesktopSettings settings) : this(new WorkspaceStore(settings))
     {
-        _store = new WorkspaceStore(settings);
+    }
+
+    /// <summary>测试用：窗口挂在给定的 store 上，不连真宿主（store 里早已注入假连接）。</summary>
+    internal MainWindow(WorkspaceStore store)
+    {
+        _store = store;
 
         Title = "Cbr 接收端";
         Width = 1280;
@@ -175,6 +180,8 @@ public sealed class MainWindow : Window
         var view = new SessionTabsView();
         view.Show(project);
         view.SendRequested = (session, prompt) => _store.SubmitAsync(session, prompt);        view.CancelRequested = session => _store.CancelAsync(session);
+        // 滚到顶要更早的消息：宿主说没有更早的了就什么都不做。
+        view.OlderRequested = session => _store.CanLoadOlder(session) ? _store.LoadOlderAsync(session) : Task.FromResult<string?>(null);
         view.SessionOpened += (_, session) =>
         {
             _ = _store.AttachAsync(session);
@@ -307,6 +314,18 @@ public sealed class MainWindow : Window
     }
 
     private void UpdateHint() => _hint.IsVisible = _views.Count == 0;
+
+    /// <summary>测试用：看提示语有没有在（项目来了以后要藏起来）。</summary>
+    internal TextBlock Hint => _hint;
+
+    /// <summary>测试用：标题条右下角那句连接状态。</summary>
+    internal TextBlock Status => _status;
+
+    /// <summary>测试用：外层项目页签条。</summary>
+    internal StackPanel TabStrip => _tabStrip;
+
+    /// <summary>测试用：当前项目那一页。</summary>
+    internal ContentControl Page => _content;
 
     private static IBrush Brush(string color) => new SolidColorBrush(Color.Parse(color));
 }

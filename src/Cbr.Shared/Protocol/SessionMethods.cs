@@ -20,7 +20,17 @@ public static class SessionMethods
     public const string ConversationList = "conversation/list";
 
     /// <summary>订阅一个会话，回答里带历史快照。参数 <see cref="ConversationRequest"/>，回答 <see cref="ConversationAttachResult"/>。</summary>
+    /// <remarks>
+    /// 快照只带最新一页（宿主有上限），<see cref="ConversationSnapshot.HasMore"/> 说还有没有更早的；
+    /// 那样一条消息都不会超帧上限。更早的用 <see cref="ConversationHistory"/> 一页页往回要。
+    /// </remarks>
     public const string ConversationAttach = "conversation/attach";
+
+    /// <summary>往回翻一页历史，不改变订阅。参数 <see cref="ConversationRequest"/>（<c>before</c> 是上一页的游标），回答 <see cref="ConversationAttachResult"/>。</summary>
+    public const string ConversationHistory = "conversation/history";
+
+    /// <summary>不看了：把这台设备的订阅摘掉，名额让给排队的会话。参数 <see cref="ConversationRequest"/>，回答 <see cref="Nothing"/>。</summary>
+    public const string ConversationDetach = "conversation/detach";
 
     /// <summary>发一条提示词。参数 <see cref="PromptRequest"/>，回答 <see cref="Nothing"/>。</summary>
     public const string PromptSubmit = "prompt/submit";
@@ -39,6 +49,12 @@ public static class SessionMethods
 
     /// <summary>会话状态（生成中、待确认等）。参数 <see cref="ConversationStateChanged"/>。</summary>
     public const string ConversationState = "conversation/state";
+
+    /// <summary>
+    /// 宿主不再实时推这个会话了（订阅名额被更热门的会话抢走）。参数 <see cref="ConversationRequest"/>；
+    /// 接收端要重新 <c>conversation/attach</c> 才能接着收增量。
+    /// </summary>
+    public const string ConversationPaused = "conversation/paused";
 
     /// <summary>宿主那一侧出了状况，界面上按项目显示一行原因。</summary>
     public const string HostStatus = "host/status";
@@ -99,12 +115,18 @@ public sealed class ProjectRequest
     public string ProjectId { get; set; } = "";
 }
 
-/// <summary>指到某个会话。</summary>
+/// <summary>指到某个会话。attach 时还可以指定要哪一段历史（见 <see cref="SessionMethods.ConversationHistory"/>）。</summary>
 public sealed class ConversationRequest
 {
     public string ProjectId { get; set; } = "";
 
     public string ConversationId { get; set; } = "";
+
+    /// <summary>要哪一段历史之前的消息；空表示最新的那一页。只对 attach 有意义。</summary>
+    public string? Before { get; set; }
+
+    /// <summary>这一页最多几条；空表示宿主的上限。只对 attach 有意义。</summary>
+    public int? Limit { get; set; }
 }
 
 public sealed class PromptRequest
@@ -129,11 +151,21 @@ public sealed class ConversationAttachResult
 
 public sealed class ConversationSnapshot
 {
+    /// <summary>这一页的消息，按 IDE 给的顺序。</summary>
     public List<JsonNode?> Messages { get; set; } = [];
 
     public JsonObject? State { get; set; }
 
     public string? Title { get; set; }
+
+    /// <summary>更早还有消息：拿 <see cref="Before"/> 再要一页（见 <see cref="SessionMethods.ConversationHistory"/>）。</summary>
+    public bool HasMore { get; set; }
+
+    /// <summary>接在下一段的游标（不含）：要更早的，传它的 id。</summary>
+    public string? Before { get; set; }
+
+    /// <summary>这个会话一共多少条消息；IDE 没说就是空。</summary>
+    public int? Total { get; set; }
 }
 
 /// <summary>

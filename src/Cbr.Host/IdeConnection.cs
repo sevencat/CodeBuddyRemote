@@ -29,6 +29,7 @@ public sealed class IdeConnection : IAsyncDisposable
     private readonly IdeInstance _instance;
     private readonly string _clientName;
     private readonly CancellationTokenSource _stop = new();
+    private readonly SemaphoreSlim _attaching = new(1, 1);
     private readonly Dictionary<long, TaskCompletionSource<JsonNode?>> _pending = [];
     private readonly HashSet<string> _subscribed = new(StringComparer.Ordinal);
 
@@ -179,13 +180,35 @@ public sealed class IdeConnection : IAsyncDisposable
     /// <summary>订阅一个会话并返回快照。已订阅过就直接问 IDE 要一次快照（幂等）。</summary>
     public async Task<JsonObject?> AttachAsync(string conversationId, CancellationToken cancellationToken = default)
     {
-        var snapshot = await RequestAsync("conversation/attach", new JsonObject { ["conversationId"] = conversationId },
-            TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
-        _subscribed.Add(conversationId);
-        return snapshot as JsonObject;
+        // 一台设备 attach、另一台在等名额时都会走到这里：串行跑，别让两次 attach 交错把订阅数顶过上限。
+        await _attaching.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var snapshot = await RequestAsync("conversation/attach", new JsonObject { ["conversationId"] = conversationId },
+                TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
+            lock (_subscribed) _subscribed.Add(conversationId);
+            return snapshot as JsonObject;
+        }
+        finally
+        {
+            _attaching.Release();
+        }
     }
 
-    public bool IsSubscribed(string conversationId) => _subscribed.Contains(conversationId);
+    public bool IsSubscribed(string conversationId)
+    {
+        lock (_subscribed) return _subscribed.Contains(conversationId);
+    }
+
+    /// <summary>
+    /// 重新挑一遍要订阅的会话（宿主按“看的人多”排好序递进来）。没在名单里的摘掉订阅，
+    /// 这样名额满了时 IDE 不会一直被某个没人看的会话占着。
+    /// </summary>
+    internal void Want(IReadOnlyList<string> chosen)
+    {
+        lock (_subscribed) _subscribed.IntersectWith(chosen);
+        ConversationsChanged?.Invoke();
+    }
 
     public async Task PromptAsync(string conversationId, string text, CancellationToken cancellationToken = default)
     {
@@ -339,7 +362,7 @@ public sealed class IdeConnection : IAsyncDisposable
 
         _writer = null;
         _pipe = null;
-        _subscribed.Clear();
+        lock (_subscribed) _subscribed.Clear();
 
         lock (_pending)
         {

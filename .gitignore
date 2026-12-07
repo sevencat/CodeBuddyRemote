@@ -434,3 +434,6 @@ Octopus-1.0.3026
 .beads/proxieddb/
 *.gate.lock*
 /tmp
+/.scratch
+/_blame
+/_trx

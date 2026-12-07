@@ -14,4 +14,9 @@
         <ProjectReference Include="..\Cbr.Shared\Cbr.Shared.csproj" />
         <ProjectReference Include="..\Cbr.Relay\Cbr.Relay.csproj" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- 隧道与宿主的分帧是内部实现：测试要在进程里把“几条隧道共用一条登记连接”跑一遍。 -->
+        <InternalsVisibleTo Include="Cbr.Host.Tests" />
+        <InternalsVisibleTo Include="DesktopProbe" />
+    </ItemGroup>
 </Project>

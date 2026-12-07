@@ -13,4 +13,8 @@
     <ItemGroup>
         <ProjectReference Include="..\Cbr.Shared\Cbr.Shared.csproj" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- 多隧道共用一条登记连接的分帧是内部实现：测试要直接验它。 -->
+        <InternalsVisibleTo Include="Cbr.Host.Tests" />
+    </ItemGroup>
 </Project>

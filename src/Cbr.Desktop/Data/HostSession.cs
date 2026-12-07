@@ -12,7 +12,8 @@ namespace Cbr.Desktop.Data;
 /// 一个项目的实时连接：连上宿主、拉项目与会话列表、订阅打开的会话、断线自动重连。
 /// </summary>
 /// <remarks>
-/// 宿主一侧一条隧道只交给最后一条没结束的 <c>TunnelDevice</c>，所以同一时刻只该有一条连接。
+/// 一台计算机上可以同时挂几条隧道（每次 attach 走一条），所以这台设备同时看几个会话没有问题；
+/// 多台设备同时看同一台计算机，也是各走各的隧道，谁也不顶掉谁。
 /// 所有事件都从后台读循环触发，界面必须自己切回 UI 线程（<see cref="WorkspaceStore"/> 已经帮忙切了）。
 /// </remarks>
 public sealed class HostSession : IAsyncDisposable
@@ -23,6 +24,7 @@ public sealed class HostSession : IAsyncDisposable
     private readonly DesktopSettings _settings;
     private readonly Uri _relay;
     private readonly DeviceIdentity _identity;
+    private readonly IHostLinkFactory _linkFactory;
 
     private readonly CancellationTokenSource _stopping = new();
     private readonly SemaphoreSlim _connecting = new(1, 1);
@@ -33,9 +35,16 @@ public sealed class HostSession : IAsyncDisposable
     private int _disposed;
 
     public HostSession(DesktopSettings settings, DeviceIdentity identity)
+        : this(settings, identity, HostConnectionFactory.Default)
+    {
+    }
+
+    /// <summary>测试用：换掉连宿主的通道。</summary>
+    internal HostSession(DesktopSettings settings, DeviceIdentity identity, IHostLinkFactory linkFactory)
     {
         _settings = settings;
         _identity = identity;
+        _linkFactory = linkFactory;
         _relay = new Uri(settings.Relay);
         HostConnection.AssertValidRelay(_relay);
     }
@@ -101,10 +110,16 @@ public sealed class HostSession : IAsyncDisposable
         return attach;
     }
 
-    public Task SubmitAsync(ProjectModel project, string conversationId, string prompt, CancellationToken cancellationToken = default) =>
-        RequestAsync(SessionMethods.PromptSubmit,
+    /// <summary>往回翻一页历史：<paramref name="before"/> 是上一页给的游标，这一页只含更早的消息，不改变订阅。</summary>
+    public Task<ConversationAttachResult> HistoryAsync(ProjectModel project, string conversationId, string? before, int? limit = null, CancellationToken cancellationToken = default) =>
+        RequestAsync(SessionMethods.ConversationHistory,
+            new ConversationRequest { ProjectId = project.Id, ConversationId = conversationId, Before = before, Limit = limit },
+            SessionJsonContext.Default.ConversationRequest, SessionJsonContext.Default.ConversationAttachResult, cancellationToken);
+
+    public async Task SubmitAsync(ProjectModel project, string conversationId, string prompt, CancellationToken cancellationToken = default) =>
+        await RequestAsync(SessionMethods.PromptSubmit,
             new PromptRequest { ProjectId = project.Id, ConversationId = conversationId, Prompt = prompt },
-            SessionJsonContext.Default.PromptRequest, RemoteJsonContext.Default.Nothing, cancellationToken);
+            SessionJsonContext.Default.PromptRequest, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
 
     public Task CancelAsync(ProjectModel project, string conversationId, CancellationToken cancellationToken = default) =>
         RequestAsync(SessionMethods.PromptCancel,
@@ -173,7 +188,7 @@ public sealed class HostSession : IAsyncDisposable
     {
         if (retrying) SetStatus(false, "正在重连…");
 
-        var (connection, _) = await HostConnection.ConnectAsync(_settings, _relay, _identity, _stopping.Token).ConfigureAwait(false);
+        var connection = await _linkFactory.ConnectAsync(_settings, _relay, _identity, _stopping.Token).ConfigureAwait(false);
 
         // 先挂事件再发请求：中途来的推送（project/changed 等）才不会落在空处。
         hook(connection);

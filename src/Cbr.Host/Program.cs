@@ -45,7 +45,7 @@ Console.CancelKeyPress += (_, e) =>
     stopping.Cancel();
 };
 
-await using var hub = new HostHub(settings, settingsPath);
+await using var hub = new HostHub(settings, settingsPath, new Uri(settings.Relay));
 try
 {
     await hub.RunAsync(stopping.Token);

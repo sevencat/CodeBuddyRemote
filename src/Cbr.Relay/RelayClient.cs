@@ -158,6 +158,8 @@ public sealed class RelayClient(DeviceIdentity identity, Uri relay, string? acce
     }
 
     /// <summary>主机登记时签的东西，供测试或诊断用。</summary>
+    internal static void UseTunnelTags(bool tagged) => HostSession.UseTunnelTags(tagged);
+
     public static byte[] HostSignature(string publicKeyBase64, byte[] nonce) =>
         SHA256.HashData([.. "cbr-relay/1 host\n"u8, .. nonce]);
 

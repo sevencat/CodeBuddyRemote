@@ -21,6 +21,12 @@ public sealed class WorkspaceStore : IAsyncDisposable
     /// <summary>正在 attach 的会话：这期间推来的增量先攒着（见 <see cref="AttachAsync"/>）。</summary>
     private readonly Dictionary<string, List<ConversationDelta>> _attaching = new(StringComparer.Ordinal);
 
+    /// <summary>每个会话往回翻的游标：还有多早的历史、下一段从哪条消息往前要。</summary>
+    private readonly Dictionary<string, (bool HasMore, string? Before)> _history = new(StringComparer.Ordinal);
+
+    /// <summary>正在要更早一页的会话：翻页期间只发一次请求，免得滚动时连要十页。</summary>
+    private readonly HashSet<string> _loadingOlder = new(StringComparer.Ordinal);
+
     /// <summary>运行期改设置的入口（探针里把「接收端」换成「主窗口」这台设备名，验证多窗口共用同一身份）。</summary>
     internal DesktopSettings Settings => _settings;
 
@@ -28,6 +34,15 @@ public sealed class WorkspaceStore : IAsyncDisposable
     private bool _sampleFilled;
 
     public WorkspaceStore(DesktopSettings settings) => _settings = settings;
+
+    /// <summary>测试用：换掉连宿主的通道（传假宿主就整条链路都在进程内）。</summary>
+    internal WorkspaceStore(DesktopSettings settings, IHostLinkFactory linkFactory)
+    {
+        _settings = settings;
+        _linkFactory = linkFactory;
+    }
+
+    private readonly IHostLinkFactory? _linkFactory;
 
     public ObservableCollection<ProjectModel> Projects { get; } = [];
 
@@ -58,7 +73,7 @@ public sealed class WorkspaceStore : IAsyncDisposable
         _identity = new DeviceIdentityHandle(identity);
         _settings.Save(DesktopSettings.PathOf());
 
-        var session = new HostSession(_settings, identity);
+        var session = _linkFactory is null ? new HostSession(_settings, identity) : new HostSession(_settings, identity, _linkFactory);
 
         // 会话列表比项目列表先到也没关系：先记着，等对应的项目真加进来时补上一次。
         var early = new Dictionary<string, IReadOnlyList<ConversationInfo>>(StringComparer.Ordinal);
@@ -142,8 +157,81 @@ public sealed class WorkspaceStore : IAsyncDisposable
         }
     }
 
+    /// <summary>这个会话还能不能往回翻（窗口滚到顶时据此决定要不要真去要）。</summary>
+    public bool CanLoadOlder(SessionModel session) =>
+        _session is { Connected: true }
+        && _history.TryGetValue(session.ConversationId, out var page)
+        && page.HasMore
+        && page.Before is not null;
+
+    /// <summary>
+    /// 往回翻一页历史：把更早的一页插到时间线最前面。成功返回 null，否则是给人看的原因。
+    /// </summary>
+    /// <remarks>
+    /// 只碰时间线，不动标题和状态——那些是当前这一刻的，翻历史不该把它们改回旧的。
+    /// 已经在翻就不重复发：窗口滚到顶会连着触发好几次。
+    /// </remarks>
+    public async Task<string?> LoadOlderAsync(SessionModel session)
+    {
+        if (_session is not { Connected: true } host) return null;
+        if (!_history.TryGetValue(session.ConversationId, out var page) || !page.HasMore || page.Before is not { } before) return null;
+        if (!_loadingOlder.Add(session.ConversationId)) return null;
+
+        try
+        {
+            var result = await host.HistoryAsync(session.Project, session.ConversationId, before).ConfigureAwait(false);
+            var messages = result.Snapshot.Messages.OfType<JsonObject>().ToList();
+            Dispatcher.UIThread.Post(() =>
+            {
+                var older = new List<TimelineItem>();
+                using (session.Defer())
+                {
+                    foreach (var message in messages)
+                    {
+                        if (TimelineMapper.Upsert(session, message) is { } item) older.Add(item);
+                    }
+                }
+
+                MoveToFront(session, older);
+                Remember(session, result.Snapshot);
+                session.NotifyChanged();
+                RefreshProject(session.Project);
+            });
+            return null;
+        }
+        catch (Exception e) when (e is RemoteException or IOException or InvalidOperationException or HostLinkException)
+        {
+            // 宿主说没订阅了（重连过）就别再要了，等下一次 attach 重新给游标。
+            if (e is RemoteException) _history.Remove(session.ConversationId);
+            return $"更早的消息没拉下来：{e.Message}";
+        }
+        finally
+        {
+            _loadingOlder.Remove(session.ConversationId);
+        }
+    }
+
+    /// <summary>新落地的消息按宿主给的顺序挪到最前面：增量可能已经把它们中的几条加在了尾部。</summary>
+    private static void MoveToFront(SessionModel session, List<TimelineItem> items)
+    {
+        if (items.Count == 0) return;
+        var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var index = 0; index < items.Count; index++) rank.TryAdd(items[index].Id, index);
+
+        var head = session.Items.Where(item => rank.ContainsKey(item.Id))
+            .OrderBy(item => rank[item.Id])
+            .ToList();
+        var tail = session.Items.Where(item => !rank.ContainsKey(item.Id)).ToList();
+        session.Items.Clear();
+        session.Items.AddRange(head);
+        session.Items.AddRange(tail);
+    }
+
+    private void Remember(SessionModel session, ConversationSnapshot snapshot) =>
+        _history[session.ConversationId] = (snapshot.HasMore, snapshot.Before);
+
     /// <summary>快照落到时间线上：整体重放，标题、状态跟着宿主。</summary>
-    private static void ApplyAttach(SessionModel session, ConversationAttachResult attach)
+    private void ApplyAttach(SessionModel session, ConversationAttachResult attach)
     {
         // 快照几十条，先压住逐条通知，整体落地后发一次，界面只重画一遍。
         using (session.Defer())
@@ -158,6 +246,8 @@ public sealed class WorkspaceStore : IAsyncDisposable
             ApplyState(session, attach.Snapshot.State);
         }
 
+        // 快照只带最新一页：记下还有没有更早的、下一段从哪条往前要。
+        Remember(session, attach.Snapshot);
         session.NotifyChanged();
     }
 

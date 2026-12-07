@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 接收端界面测试：Avalonia.Headless 起真实控件树，连接层用进程内假宿主。 -->
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsPackable>false</IsPackable>
+        <RootNamespace>Cbr.Desktop.Tests</RootNamespace>
+        <!-- Headless 不跑原生后端，但被引用的 Cbr.Desktop 带 win-x64 运行时标识，这里跟上才不至于找错输出目录。 -->
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+        <!-- xunit.v3：Avalonia.Headless.Xunit 12.1.6 绑的就是 v3 扩展点。 -->
+        <PackageReference Include="xunit.v3" Version="3.2.2" />
+        <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+        <PackageReference Include="Avalonia.Headless.Xunit" Version="12.2.0" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Cbr.Desktop\Cbr.Desktop.csproj" />
+    </ItemGroup>
+</Project>
